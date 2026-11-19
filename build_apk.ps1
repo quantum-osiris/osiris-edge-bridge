@@ -1,10 +1,16 @@
 param(
-    [string]$WorkDir = "C:\Users\there\.gemini\antigravity-cli\brain\5b58477d-d07e-40bf-b3dd-d6cfc77a6431\scratch\sdk-apk"
+    # Build output. Wiped at the start of every build, so it must never hold the signing key.
+    [string]$WorkDir = "$env:TEMP\osiris-edge-bridge-build",
+    # The key that signed the installed app. Android refuses an update signed by any other key, and the
+    # only way round that is an uninstall, which deletes trusted_keys.json and the ledger.
+    [Parameter(Mandatory = $true)][string]$KeystorePath,
+    # Certificate SHA-256 of the installed app (adb shell pm path + apksigner verify --print-certs).
+    [string]$ExpectedCertSha256 = "94b33f7cb98c709205b4ae5a86a7bf8d10e09f57377f528e40efadf1a8152f5a"
 )
 
 $ErrorActionPreference = "Stop"
 
-$ProjectRoot = "C:\Users\there\osiris-edge-bridge"
+$ProjectRoot = $PSScriptRoot
 $SdkDir      = "C:\Users\there\AppData\Local\Android\Sdk"
 $BuildTools  = "$SdkDir\build-tools\36.0.0"
 $AndroidJar  = "$SdkDir\platforms\android-37.0\android.jar"
@@ -20,6 +26,9 @@ $DexDir      = "$OutDir\dex"
 $GenJavaDir  = "$OutDir\gen"
 $DistDir     = "$ProjectRoot\dist"
 
+if (-not (Test-Path $KeystorePath)) { throw "Keystore not found: $KeystorePath. Refusing to create a new signing key." }
+$KeystorePath = (Resolve-Path $KeystorePath).Path
+if ($KeystorePath.StartsWith([System.IO.Path]::GetFullPath($OutDir))) { throw "The keystore is inside WorkDir, which this script deletes." }
 if (Test-Path $OutDir) { Remove-Item -Recurse -Force $OutDir }
 [System.IO.Directory]::CreateDirectory($ClassesDir) | Out-Null
 [System.IO.Directory]::CreateDirectory($DexDir) | Out-Null
@@ -97,19 +106,6 @@ $AlignedApk = "$OutDir\aligned.apk"
 & "$BuildTools\zipalign.exe" -f -p 4 $UnalignedApk $AlignedApk
 
 Write-Host "[5/5] Signing APK with apksigner..."
-$KeystorePath = "$OutDir\..\osiris-edge-debug.keystore"
-if (-not (Test-Path $KeystorePath)) {
-    & "$JbrHome\bin\keytool.exe" -genkeypair `
-        -keystore $KeystorePath `
-        -storepass android `
-        -keypass android `
-        -alias androiddebugkey `
-        -keyalg RSA `
-        -keysize 2048 `
-        -validity 10000 `
-        -dname "CN=OSIRIS Edge Debug,O=OSIRIS,C=US" | Out-Null
-}
-
 $ScratchFinalApk = "$OutDir\osiris-edge-bridge.apk"
 $ErrorActionPreference = "Continue"
 & "$BuildTools\apksigner.bat" sign `
@@ -119,6 +115,11 @@ $ErrorActionPreference = "Continue"
     --out $ScratchFinalApk `
     $AlignedApk 2>$null
 
-Copy-Item -Force $ScratchFinalApk "$DistDir\osiris-edge-bridge.apk" -ErrorAction SilentlyContinue
+$Certs = & "$BuildTools\apksigner.bat" verify --print-certs $ScratchFinalApk 2>$null | Out-String
+if ($Certs -notmatch "SHA-256 digest: $ExpectedCertSha256") {
+    throw "Built APK is not signed with the installed app's certificate ($ExpectedCertSha256); not copying it to dist."
+}
+[System.IO.Directory]::CreateDirectory($DistDir) | Out-Null
+Copy-Item -Force $ScratchFinalApk "$DistDir\osiris-edge-bridge.apk"
 & "$BuildTools\apksigner.bat" verify --verbose $ScratchFinalApk 2>$null | Select-Object -First 6
 Write-Host "[+] Built signed APK: $ScratchFinalApk"
