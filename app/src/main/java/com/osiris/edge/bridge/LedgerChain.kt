@@ -135,6 +135,13 @@ class LedgerChain(private val file: File) {
         return VerificationResult(true, count, prev, null)
     }
 
+    /** The ledger's lines exactly as stored, from row index `since` (0-based), at most `limit`. */
+    @Synchronized
+    fun rawRows(since: Int, limit: Int): List<String> {
+        if (!file.exists()) return emptyList()
+        return file.readLines(Charsets.UTF_8).map { it.trim() }.filter { it.isNotEmpty() }.drop(since).take(limit)
+    }
+
     private fun lastHashInternal(): String {
         var last = GENESIS
         if (!file.exists()) return last

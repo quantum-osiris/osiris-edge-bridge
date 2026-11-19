@@ -12,6 +12,22 @@ Local Android edge bridge micro-server for **Samsung Galaxy S26 Ultra (`SM-S948U
     2. **On-Device Ollama (`127.0.0.1:11434`)** automatic loopback proxy if active in Termux.
     3. **Deterministic Snapdragon 8 Elite Edge Kernel** fallback.
 
+## Security additions (branch `claude/a1-replay-attest-readback`)
+- **Replay protection:** a verified signed message (`X-Timestamp` + body) is accepted once. A byte-identical
+  replay within the 300 s window gets `409 REPLAYED_REQUEST` and an `ipc_rejected` ledger row. Seen digests
+  persist in `files/keys/seen_requests.txt`, so a restart does not reopen the window. Clients that repeat a
+  request on purpose put a fresh `osiris_request_id` in the body.
+- **Response attestation:** the app creates its own Ed25519 key once (`files/keys/node_identity_ed25519.seed`,
+  app-private, never replaced). Each `/v1/chat/completions` stream ends with a frame
+  `{"osiris_attestation": {...}}` (schema `osiris.edge-attestation.v1`) before `[DONE]`. It is signed over
+  `"OSIRIS-EDGE-ATTESTATION-V1." + canonical JSON` and binds the request body sha256, the response sha256 (each
+  chunk's JSON + `\n`), the chunk count and the completion ledger row's hash.
+- `GET /v1/node/identity`: the public key and fingerprint, for a peer to pin once (over USB).
+- `GET /v1/ledger/rows?since=N&limit=M`: raw ledger lines (max 500), so a peer can recompute the chain.
+- Tests: `tools/test_jvm.sh` (desktop JVM, RFC 8032 vectors, JDK cross-check, replay guard);
+  `tools/check_attestation_sample.py` (verifies a Kotlin-signed attestation with Python `cryptography`);
+  `tools/compile_check.sh` (whole app against android.jar).
+
 ## Build & Deploy
 - **Fast Local SDK APK Build**:
   ```powershell

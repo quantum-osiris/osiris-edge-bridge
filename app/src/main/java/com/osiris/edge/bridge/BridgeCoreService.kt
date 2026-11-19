@@ -24,6 +24,7 @@ import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -45,6 +46,8 @@ class BridgeCoreService : Service() {
     private lateinit var ledger: LedgerChain
     private lateinit var verifier: Ed25519Verifier
     private lateinit var engineBridge: LiteRtLmBridgeService
+    private lateinit var replayGuard: ReplayGuard
+    private lateinit var identity: NodeIdentity
 
     override fun onCreate() {
         super.onCreate()
@@ -52,6 +55,10 @@ class BridgeCoreService : Service() {
 
         ledger = LedgerChain(File(filesDir, "living/bridge_ledger.jsonl"))
         verifier = Ed25519Verifier(File(filesDir, "keys/trusted_keys.json"))
+        // A1.6: each verified signed message is accepted once within the drift window (persisted).
+        replayGuard = ReplayGuard(File(filesDir, "keys/seen_requests.txt"), Ed25519Verifier.MAX_DRIFT_SECONDS)
+        // A1.4: this device's own key, used only to sign response attestations.
+        identity = NodeIdentity.loadOrCreate(File(filesDir, "keys/node_identity_ed25519.seed"), "node_alpha_s26_ultra")
         engineBridge = LiteRtLmBridgeService(
             modelDir = File(filesDir, "models"),
             cacheDir = File(cacheDir, "litert_cache")
@@ -148,6 +155,7 @@ class BridgeCoreService : Service() {
                 if (parts.size < 2) return@use
                 val method = parts[0].uppercase()
                 val path = parts[1].substringBefore("?")
+                val query = parseQuery(parts[1].substringAfter("?", ""))
 
                 val headers = LinkedHashMap<String, String>()
                 while (true) {
@@ -173,6 +181,8 @@ class BridgeCoreService : Service() {
                 when {
                     method == "GET" && path == "/healthz" -> handleHealthz(output)
                     method == "GET" && path == "/readyz" -> handleReadyz(output)
+                    method == "GET" && path == "/v1/node/identity" -> handleNodeIdentity(output)
+                    method == "GET" && path == "/v1/ledger/rows" -> handleLedgerRows(query, output)
                     method == "POST" && path == "/v1/keys/enroll" -> handleKeyEnroll(headers, bodyBytes, output)
                     method == "POST" && path == "/v1/chat/completions" -> handleChatCompletions(headers, bodyBytes, output)
                     else -> writeJsonResponse(
@@ -225,6 +235,52 @@ class BridgeCoreService : Service() {
         }
     }
 
+    private fun parseQuery(q: String): Map<String, String> =
+        q.split("&").filter { it.contains("=") }.associate { it.substringBefore("=") to it.substringAfter("=") }
+
+    /** Accept a verified signed message once; refuse a byte-identical replay inside the window. */
+    private fun acceptOnce(ts: String, body: ByteArray, output: BufferedOutputStream, rejectKind: String): Boolean {
+        val res = replayGuard.checkAndRecord(ReplayGuard.signedMessageDigest(ts, body), ts.toLong())
+        if (res == ReplayGuard.Result.ACCEPTED) return true
+        val reason = if (res == ReplayGuard.Result.REPLAYED) "REPLAYED_REQUEST" else "REPLAY_CACHE_FULL"
+        ledger.append(rejectKind, mapOf("reason" to reason, "payload_sha256" to LedgerChain.sha256Hex(body)))
+        writeJsonResponse(output, 409, "Conflict", JSONObject().put("error", "Request refused: $reason"))
+        return false
+    }
+
+    private fun handleNodeIdentity(output: BufferedOutputStream) {
+        writeJsonResponse(
+            output, 200, "OK",
+            JSONObject()
+                .put("schema", "osiris.edge-identity.v1")
+                .put("node_id", identity.nodeId)
+                .put("key_type", "Ed25519")
+                .put("public_key_b64", java.util.Base64.getEncoder().encodeToString(identity.publicKey))
+                .put("fingerprint_sha256", identity.fingerprintSha256)
+                .put("attestation_schema", Attestation.SCHEMA)
+        )
+    }
+
+    /** A1.5: raw ledger lines so a peer can recompute the hash chain itself. */
+    private fun handleLedgerRows(query: Map<String, String>, output: BufferedOutputStream) {
+        val since = query["since"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val limit = (query["limit"]?.toIntOrNull() ?: 500).coerceIn(1, 500)
+        val check = ledger.verify()
+        val rows = ledger.rawRows(since, limit)
+        val arr = org.json.JSONArray()
+        for (r in rows) arr.put(r)
+        writeJsonResponse(
+            output, 200, "OK",
+            JSONObject()
+                .put("schema", "osiris.edge-ledger-rows.v1")
+                .put("since", since)
+                .put("rows", arr)
+                .put("total_rows", check.rows)
+                .put("head_hash", check.headHash)
+                .put("chain_valid", check.valid)
+        )
+    }
+
     private fun handleKeyEnroll(
         headers: Map<String, String>,
         bodyBytes: ByteArray,
@@ -246,6 +302,7 @@ class BridgeCoreService : Service() {
                     )
                     return
                 }
+                if (!acceptOnce(ts, bodyBytes, output, "key_enroll_rejected")) return
             }
 
             val req = JSONObject(String(bodyBytes, Charsets.UTF_8))
@@ -309,6 +366,7 @@ class BridgeCoreService : Service() {
                 )
                 return
             }
+            if (!acceptOnce(tsHeader, bodyBytes, output, "ipc_rejected")) return
             authTag = reason
         }
 
@@ -340,20 +398,33 @@ class BridgeCoreService : Service() {
         output.flush()
 
         var chunksEmitted = 0
+        val responseDigest = MessageDigest.getInstance("SHA-256")
         engineBridge.generateStream(promptText) { chunkJson ->
             chunksEmitted++
+            responseDigest.update((chunkJson + "\n").toByteArray(Charsets.UTF_8))
             val frame = "data: $chunkJson\n\n"
             output.write(frame.toByteArray(Charsets.UTF_8))
             output.flush()
         }
 
-        output.write("data: [DONE]\n\n".toByteArray(Charsets.UTF_8))
-        output.flush()
-
-        ledger.append(
+        val completed = ledger.append(
             "ipc_intent_completed",
             mapOf("payload_sha256" to reqDigest, "chunks" to chunksEmitted, "auth" to authTag)
         )
+        // A1.4: signed statement binding request, response bytes and ledger row. A failure is reported,
+        // never replaced by an unsigned claim.
+        val attFrame = try {
+            val att = Attestation.build(
+                identity, reqDigest, tsHeader ?: "", EdgeHash.hex(responseDigest.digest()),
+                chunksEmitted.toLong(), completed.getString("hash"), System.currentTimeMillis() / 1000L
+            )
+            JSONObject().put("osiris_attestation", JSONObject(att as Map<*, *>))
+        } catch (e: Exception) {
+            JSONObject().put("osiris_attestation_error", e.message ?: "attestation failed")
+        }
+        output.write("data: $attFrame\n\n".toByteArray(Charsets.UTF_8))
+        output.write("data: [DONE]\n\n".toByteArray(Charsets.UTF_8))
+        output.flush()
     }
 
     private fun writeJsonResponse(
