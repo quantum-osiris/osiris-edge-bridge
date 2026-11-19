@@ -1,0 +1,14 @@
+5c7084d55f6bf7dcc58c686364772e5ef1f8068b7d3d55b66275fbf0abf0bb98  ./README.md
+88ebdb90176fce656dc59649353256857373c629ffbf4cc865c319ad11b12f89  ./app/build.gradle.kts
+492747bab0e0c671cf4323a85bca153e1624532b1e69944908eaf6bd82bd1f1a  ./app/proguard-rules.pro
+d33025d972bccb1fe2fc75f8002476aaade0c8fec6e267f214fdb51f0ccf317f  ./app/src/main/AndroidManifest.xml
+72e67b37c2bee4adcdadb7544793ed7cfcbe9a8886ea3187e57dec42cc2ed138  ./app/src/main/java/com/osiris/edge/bridge/BridgeCoreService.kt
+42bff0ee5f454f01e7913cd35c5953a64bf0ed97b286accc64ef0fdb84b2ec90  ./app/src/main/java/com/osiris/edge/bridge/Ed25519Verifier.kt
+c350d76fed96c13cd366d6f050d84586bd18db258c1b5da4ed81e4dc2c38013d  ./app/src/main/java/com/osiris/edge/bridge/LedgerChain.kt
+b2c65f1a0b5e2069ca140d58edb3a7df3fcaf5da7726617b285ecc1ab039fe70  ./app/src/main/java/com/osiris/edge/bridge/LiteRtLmBridgeService.kt
+2ab1f15b0eaae84453c06006b091e70cbd5eee27eab9b011da741c38fee1528a  ./app/src/main/java/com/osiris/edge/bridge/MainActivity.kt
+b50f83b465f8c04c8f0b1432672bc2cf53a5a82323c375ddb985966524affedf  ./app/src/main/res/values/strings.xml
+7af865aea3e2dde810363caa1c3f9eed33324aa47f1c7e281034d4bd69129b3d  ./build.gradle.kts
+8628fd8d97d461d57e301e86c4d539b7cca323677559df0995ff7d492777a88c  ./build_apk.ps1
+f9ca2b7d216d115bb4f8c532b9bbd05b4a24eefb078f4c10a39a207c80fedbd9  ./gradle/libs.versions.toml
+01705646ee7c12cb0fe2a2ea480e8675bab499e2138a8be099f60af3fb7b4043  ./settings.gradle.kts
