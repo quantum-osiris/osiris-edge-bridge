@@ -9,6 +9,9 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** The HTTP client went away while a response was streaming. Not an engine failure: no fallback reply. */
+class ClientDisconnected(cause: Throwable) : java.io.IOException("client disconnected: ${cause.message}", cause)
+
 /**
  * Hardware-accelerated local inference engine wrapper.
  *
@@ -156,6 +159,8 @@ class LiteRtLmBridgeService(
                 }
             }
             true
+        } catch (e: ClientDisconnected) {
+            throw e  // leaving the reader closes the Ollama connection, which stops generation
         } catch (e: Exception) {
             Log.w("OSIRIS_BRIDGE", "Ollama stream fallback: ${e.message}")
             false

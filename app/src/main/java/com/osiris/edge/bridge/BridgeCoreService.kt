@@ -145,6 +145,7 @@ class BridgeCoreService : Service() {
 
     private fun launchClientHandler(socket: Socket) {
         serviceScope.launch {
+          try {
             socket.use { sock ->
                 sock.soTimeout = 30000
                 val input = BufferedInputStream(sock.getInputStream())
@@ -193,6 +194,10 @@ class BridgeCoreService : Service() {
                     )
                 }
             }
+          } catch (e: Exception) {
+            // One failed connection (client gone, malformed request) must not take the service down.
+            Log.w("OSIRIS_BRIDGE", "connection handler: ${e.javaClass.simpleName}: ${e.message}")
+          }
         }
     }
 
@@ -402,12 +407,28 @@ class BridgeCoreService : Service() {
         val requestedModel = runCatching {
             JSONObject(String(bodyBytes, Charsets.UTF_8)).optString("model", "").ifEmpty { null }
         }.getOrNull()
-        engineBridge.generateStream(promptText, requestedModel) { chunkJson ->
-            chunksEmitted++
-            responseDigest.update((chunkJson + "\n").toByteArray(Charsets.UTF_8))
-            val frame = "data: $chunkJson\n\n"
-            output.write(frame.toByteArray(Charsets.UTF_8))
-            output.flush()
+        try {
+            engineBridge.generateStream(promptText, requestedModel) { chunkJson ->
+                chunksEmitted++
+                responseDigest.update((chunkJson + "\n").toByteArray(Charsets.UTF_8))
+                val frame = "data: $chunkJson\n\n"
+                try {
+                    output.write(frame.toByteArray(Charsets.UTF_8))
+                    output.flush()
+                } catch (e: java.io.IOException) {
+                    throw ClientDisconnected(e)
+                }
+            }
+        } catch (e: ClientDisconnected) {
+            // Previously this fell through to the fallback reply, whose write threw outside any handler
+            // and killed the app (2026-11-20 07:21:35, Broken pipe). Record it and stop.
+            ledger.append(
+                "ipc_intent_aborted",
+                mapOf("payload_sha256" to reqDigest, "chunks" to chunksEmitted, "auth" to authTag,
+                    "model" to engineBridge.activeModelName, "reason" to "CLIENT_DISCONNECTED")
+            )
+            Log.w("OSIRIS_BRIDGE", "client disconnected after $chunksEmitted chunks")
+            return
         }
 
         val completed = ledger.append(
