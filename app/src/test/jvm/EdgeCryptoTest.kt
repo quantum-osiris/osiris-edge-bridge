@@ -4,6 +4,7 @@
 import com.osiris.edge.bridge.Attestation
 import com.osiris.edge.bridge.Ed25519
 import com.osiris.edge.bridge.EdgeHash
+import com.osiris.edge.bridge.ModelChoice
 import com.osiris.edge.bridge.NodeIdentity
 import com.osiris.edge.bridge.ReplayGuard
 import java.io.File
@@ -88,6 +89,13 @@ fun main(args: Array<String>) {
     check("attestation verifies", Ed25519.verify(id1.publicKey, body.toByteArray(), sig))
     check("attestation canonical form", Attestation.canonical(mapOf("b" to 1L, "a" to "x")) == "{\"a\":\"x\",\"b\":1}")
     check("non-ASCII attestation value refused", runCatching { Attestation.canonical(mapOf("a" to "é")) }.isFailure)
+
+    val installed = listOf("qwen2.5-coder:7b", "gemma3:1b")  // Ollama order on the phone, 2026-11-20
+    check("preferred model beats Ollama's first-listed", ModelChoice.choose(installed, null) == "gemma3:1b")
+    check("unknown requested model is ignored", ModelChoice.choose(installed, "litert-gemma-3b") == "gemma3:1b")
+    check("installed requested model is used", ModelChoice.choose(installed, "qwen2.5-coder:7b") == "qwen2.5-coder:7b")
+    check("no preferred model installed: old behaviour", ModelChoice.choose(listOf("a", "b"), null) == "a")
+    check("no models: none", ModelChoice.choose(emptyList(), "gemma3:1b") == null)
 
     if (args.isNotEmpty()) {
         val pubB64 = java.util.Base64.getEncoder().encodeToString(id1.publicKey)

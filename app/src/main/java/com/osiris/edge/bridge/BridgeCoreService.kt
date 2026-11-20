@@ -399,7 +399,10 @@ class BridgeCoreService : Service() {
 
         var chunksEmitted = 0
         val responseDigest = MessageDigest.getInstance("SHA-256")
-        engineBridge.generateStream(promptText) { chunkJson ->
+        val requestedModel = runCatching {
+            JSONObject(String(bodyBytes, Charsets.UTF_8)).optString("model", "").ifEmpty { null }
+        }.getOrNull()
+        engineBridge.generateStream(promptText, requestedModel) { chunkJson ->
             chunksEmitted++
             responseDigest.update((chunkJson + "\n").toByteArray(Charsets.UTF_8))
             val frame = "data: $chunkJson\n\n"
@@ -409,7 +412,8 @@ class BridgeCoreService : Service() {
 
         val completed = ledger.append(
             "ipc_intent_completed",
-            mapOf("payload_sha256" to reqDigest, "chunks" to chunksEmitted, "auth" to authTag)
+            mapOf("payload_sha256" to reqDigest, "chunks" to chunksEmitted, "auth" to authTag,
+                "model" to engineBridge.activeModelName)
         )
         // A1.4: signed statement binding request, response bytes and ledger row. A failure is reported,
         // never replaced by an unsigned claim.

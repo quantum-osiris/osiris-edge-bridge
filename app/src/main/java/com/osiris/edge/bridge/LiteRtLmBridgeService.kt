@@ -58,7 +58,7 @@ class LiteRtLmBridgeService(
             }
         }
 
-        val ollamaModel = probeLocalOllama()
+        val ollamaModel = ModelChoice.choose(probeLocalOllama(), null)
         if (ollamaModel != null) {
             activeModelName = ollamaModel
             activeBackend = "On-Device Ollama Loopback (:11434 -> $ollamaModel)"
@@ -70,7 +70,8 @@ class LiteRtLmBridgeService(
         }
     }
 
-    private fun probeLocalOllama(): String? {
+    /** Names of the installed Ollama models, in Ollama's order; empty if Ollama is not reachable. */
+    private fun probeLocalOllama(): List<String> {
         return try {
             val conn = (URL("http://127.0.0.1:11434/api/tags").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -80,21 +81,19 @@ class LiteRtLmBridgeService(
             if (conn.responseCode == 200) {
                 val body = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
                 val models = JSONObject(body).optJSONArray("models")
-                if (models != null && models.length() > 0) {
-                    models.getJSONObject(0).optString("name", "local-model")
-                } else {
-                    null
+                (0 until (models?.length() ?: 0)).mapNotNull { i ->
+                    models!!.getJSONObject(i).optString("name", "").ifEmpty { null }
                 }
             } else {
-                null
+                emptyList()
             }
         } catch (_: Exception) {
-            null
+            emptyList()
         }
     }
 
-    fun generateStream(prompt: String, onChunk: (String) -> Unit) {
-        val ollamaModel = probeLocalOllama()
+    fun generateStream(prompt: String, requestedModel: String? = null, onChunk: (String) -> Unit) {
+        val ollamaModel = ModelChoice.choose(probeLocalOllama(), requestedModel)
         if (ollamaModel != null) {
             activeModelName = ollamaModel
             activeBackend = "On-Device Ollama Loopback (:11434 -> $ollamaModel)"
