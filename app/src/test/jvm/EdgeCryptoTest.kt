@@ -76,10 +76,17 @@ fun main(args: Array<String>) {
     now += 302
     check("entries expire after the window", g2.checkAndRecord("b".repeat(64), now) == ReplayGuard.Result.ACCEPTED && g2.size() == 1)
 
+    check("fold8 model resolves to node_alpha_fold8", NodeIdentity.resolveNodeId("SM-F971U1", "h8q") == "node_alpha_fold8")
+    check("fold8 codename alone resolves to node_alpha_fold8", NodeIdentity.resolveNodeId("", "h8quew") == "node_alpha_fold8")
+    check("legacy s26 model resolves to node_alpha_s26_ultra", NodeIdentity.resolveNodeId("SM-S948U1", "canoe") == "node_alpha_s26_ultra")
+    check("generic model normalizes to ascii node id", NodeIdentity.resolveNodeId("Pixel 10 Pro Fold", "mustang") == "node_alpha_pixel_10_pro_fold")
+    check("blank model/device falls back to node_alpha_unknown", NodeIdentity.resolveNodeId("", "") == "node_alpha_unknown")
+    check("key storage tier honestly reports software app-private ed25519", NodeIdentity.KEY_STORAGE_TIER == "APP_PRIVATE_SOFTWARE_ED25519" && !NodeIdentity.HARDWARE_BACKED)
+
     val idFile = File(dir, "keys/node_identity_ed25519.seed")
-    val id1 = NodeIdentity.loadOrCreate(idFile, "node_alpha_s26_ultra")
-    val id2 = NodeIdentity.loadOrCreate(idFile, "node_alpha_s26_ultra")
-    check("identity is created once and reused", id1.fingerprintSha256 == id2.fingerprintSha256)
+    val id1 = NodeIdentity.loadOrCreate(idFile, NodeIdentity.resolveNodeId("SM-F971U1", "h8q"))
+    val id2 = NodeIdentity.loadOrCreate(idFile, NodeIdentity.resolveNodeId("SM-F971U1", "h8q"))
+    check("identity is created once and reused", id1.fingerprintSha256 == id2.fingerprintSha256 && id1.nodeId == "node_alpha_fold8")
     val badId = File(dir, "bad.seed").also { it.writeBytes(ByteArray(5)) }
     check("malformed identity file is not replaced", runCatching { NodeIdentity.loadOrCreate(badId, "x") }.isFailure && badId.length() == 5L)
 

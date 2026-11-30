@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Base64
@@ -48,6 +49,7 @@ class BridgeCoreService : Service() {
     private lateinit var engineBridge: LiteRtLmBridgeService
     private lateinit var replayGuard: ReplayGuard
     private lateinit var identity: NodeIdentity
+    private val defaultNodeId: String by lazy { NodeIdentity.resolveNodeId(Build.MODEL, Build.DEVICE) }
 
     override fun onCreate() {
         super.onCreate()
@@ -58,7 +60,7 @@ class BridgeCoreService : Service() {
         // A1.6: each verified signed message is accepted once within the drift window (persisted).
         replayGuard = ReplayGuard(File(filesDir, "keys/seen_requests.txt"), Ed25519Verifier.MAX_DRIFT_SECONDS)
         // A1.4: this device's own key, used only to sign response attestations.
-        identity = NodeIdentity.loadOrCreate(File(filesDir, "keys/node_identity_ed25519.seed"), "node_alpha_s26_ultra")
+        identity = NodeIdentity.loadOrCreate(File(filesDir, "keys/node_identity_ed25519.seed"), defaultNodeId)
         engineBridge = LiteRtLmBridgeService(
             modelDir = File(filesDir, "models"),
             cacheDir = File(cacheDir, "litert_cache")
@@ -71,7 +73,9 @@ class BridgeCoreService : Service() {
                 ledger.append(
                     "service_boot",
                     mapOf(
+                        "node_id" to identity.nodeId,
                         "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
+                        "device_codename" to Build.DEVICE,
                         "soc" to getSocDescription(),
                         "sdk_int" to Build.VERSION.SDK_INT,
                         "backend" to engineBridge.activeBackend
@@ -201,17 +205,53 @@ class BridgeCoreService : Service() {
         }
     }
 
+    private fun probeDisplayTelemetry(): Map<String, Any> {
+        val cfg = resources.configuration
+        val widthDp = cfg.screenWidthDp
+        val heightDp = cfg.screenHeightDp
+        val smallestDp = cfg.smallestScreenWidthDp
+        val isWideLayout = smallestDp >= 600 || widthDp >= 600
+        val displayCount = try {
+            val dm = getSystemService(DisplayManager::class.java)
+            dm?.displays?.size ?: 1
+        } catch (_: Throwable) {
+            1
+        }
+        return mapOf(
+            "layout_mode" to if (isWideLayout) "WIDE_INNER_LAYOUT" else "COMPACT_COVER_LAYOUT",
+            "posture_source" to "display_metrics_dp_layout_only",
+            "physical_hinge_verified" to false,
+            "screen_width_dp" to widthDp,
+            "screen_height_dp" to heightDp,
+            "smallest_width_dp" to smallestDp,
+            "display_count" to displayCount
+        )
+    }
+
     private fun handleHealthz(output: BufferedOutputStream) {
         val rt = Runtime.getRuntime()
         val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
         val maxMb = rt.maxMemory() / (1024 * 1024)
         val ledgerState = ledger.verify()
+        val display = probeDisplayTelemetry()
         val payload = JSONObject()
             .put("status", "ONLINE")
+            .put("node_id", identity.nodeId)
+            .put("node_fingerprint_sha256", identity.fingerprintSha256)
+            .put("key_storage_tier", NodeIdentity.KEY_STORAGE_TIER)
+            .put("hardware_backed_key", NodeIdentity.HARDWARE_BACKED)
             .put("device_model", Build.MODEL)
+            .put("device_codename", Build.DEVICE)
             .put("manufacturer", Build.MANUFACTURER)
             .put("soc_platform", getSocDescription())
             .put("sdk_int", Build.VERSION.SDK_INT)
+            .put("layout_mode", display["layout_mode"])
+            .put("posture_source", display["posture_source"])
+            .put("physical_hinge_verified", display["physical_hinge_verified"])
+            .put("screen_width_dp", display["screen_width_dp"])
+            .put("screen_height_dp", display["screen_height_dp"])
+            .put("smallest_width_dp", display["smallest_width_dp"])
+            .put("display_count", display["display_count"])
             .put("backend", engineBridge.activeBackend)
             .put("active_model", engineBridge.activeModelName)
             .put("cpu_cores", rt.availableProcessors())
@@ -260,6 +300,8 @@ class BridgeCoreService : Service() {
                 .put("schema", "osiris.edge-identity.v1")
                 .put("node_id", identity.nodeId)
                 .put("key_type", "Ed25519")
+                .put("key_storage_tier", NodeIdentity.KEY_STORAGE_TIER)
+                .put("hardware_backed", NodeIdentity.HARDWARE_BACKED)
                 .put("public_key_b64", java.util.Base64.getEncoder().encodeToString(identity.publicKey))
                 .put("fingerprint_sha256", identity.fingerprintSha256)
                 .put("attestation_schema", Attestation.SCHEMA)
@@ -311,7 +353,7 @@ class BridgeCoreService : Service() {
             }
 
             val req = JSONObject(String(bodyBytes, Charsets.UTF_8))
-            val nodeId = req.optString("node_id", "node_alpha_s26_ultra")
+            val nodeId = req.optString("node_id", defaultNodeId)
             val pubB64 = req.getString("public_key_b64")
             val rawPub = Base64.decode(pubB64, Base64.DEFAULT)
             val nowIso = DateTimeFormatter.ISO_INSTANT.format(Instant.now().atOffset(ZoneOffset.UTC))

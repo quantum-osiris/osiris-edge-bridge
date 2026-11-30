@@ -225,6 +225,29 @@ class NodeIdentity private constructor(private val seed: ByteArray, val nodeId: 
     fun sign(message: ByteArray): ByteArray = Ed25519.sign(seed, message)
 
     companion object {
+        /** Honest security tier: Ed25519 seed lives in app-private 0600 storage, not Android Keystore TEE/StrongBox. */
+        const val KEY_STORAGE_TIER = "APP_PRIVATE_SOFTWARE_ED25519"
+        const val HARDWARE_BACKED = false
+
+        /**
+         * Derive a printable-ASCII informational device-class label from Android Build.MODEL / Build.DEVICE.
+         * Informational only: model and codename never establish cryptographic trust.
+         */
+        fun resolveNodeId(model: String?, device: String?): String {
+            val m = (model ?: "").trim().uppercase()
+            val d = (device ?: "").trim().lowercase()
+            if (m.startsWith("SM-F971") || d.startsWith("h8q")) return "node_alpha_fold8"
+            if (m.startsWith("SM-S948") || d.startsWith("canoe")) return "node_alpha_s26_ultra"
+            val candidate = model?.trim()?.takeIf { it.isNotEmpty() }
+                ?: device?.trim()?.takeIf { it.isNotEmpty() }
+                ?: ""
+            val normalized = candidate
+                .lowercase()
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+            return if (normalized.isEmpty()) "node_alpha_unknown" else "node_alpha_$normalized"
+        }
+
         fun loadOrCreate(seedFile: File, nodeId: String, random: SecureRandom = SecureRandom()): NodeIdentity {
             seedFile.parentFile?.mkdirs()
             if (!seedFile.exists()) {

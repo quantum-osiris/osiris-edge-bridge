@@ -1,16 +1,17 @@
 # OSIRIS Edge Bridge (`com.osiris.edge.bridge`)
 
-Local Android edge bridge micro-server for **Samsung Galaxy S26 Ultra (`SM-S948U1` / Snapdragon 8 Elite Gen 5)** and Termux / WSL IPC.
+Local Android edge bridge micro-server for **Samsung Galaxy Z Fold 8 (`SM-F971U1` / `h8q` / Snapdragon 8 Elite Gen 5 `SM8850` / Android 17)** (with backwards compatibility for Galaxy S26 Ultra `SM-S948U1`) and Termux / WSL IPC.
 
 ## Features
 - **Loopback HTTP + SSE Endpoint (`127.0.0.1:8080`)**:
-  - `GET /healthz`: Hardware substrate telemetry (`SM-S948U1`, `canoe` SoC, CPU cores, JVM heap, active backend, enrolled key count, ledger row count).
+  - `GET /healthz`: Hardware & responsive layout telemetry (`SM-F971U1`, `h8q` codename, `node_alpha_fold8`, `node_fingerprint_sha256`, `key_storage_tier: APP_PRIVATE_SOFTWARE_ED25519`, `hardware_backed_key: false`, `SM8850` SoC, CPU cores, `layout_mode: WIDE_INNER_LAYOUT` / `COMPACT_COVER_LAYOUT` with `posture_source: display_metrics_dp_layout_only`, JVM heap, active backend, enrolled key count, ledger row count).
   - `GET /readyz`: Re-computes and verifies the entire SHA-256 hash chain across `files/living/bridge_ledger.jsonl` (compatible with `dnalang.ledger.Ledger`).
   - `POST /v1/keys/enroll`: Enrolls raw 32-byte Ed25519 operator/node public keys (`trusted_keys.json`).
   - `POST /v1/chat/completions`: Verifies `X-Signature-Ed25519` + `X-Timestamp` (`<= 300s` replay drift guard), writes write-ahead & completion records to the SHA-256 ledger, and streams SSE tokens via:
     1. **Google AI Edge LiteRT-LM (`com.google.ai.edge.litertlm`)** when a `.litertlm` / `.task` bundle is placed in `files/models/`.
     2. **On-Device Ollama (`127.0.0.1:11434`)** automatic loopback proxy if active in Termux.
     3. **Deterministic Snapdragon 8 Elite Edge Kernel** fallback.
+- **Fold 8 Adaptive UI (`MainActivity`)**: Switches automatically between a 2-column dashboard on the unfolded inner display (`sw821dp`) and a 1-column compact view on the cover screen (`sw475dp`) without restarting the Activity on fold/unfold transitions.
 
 ## Security additions (branch `claude/a1-replay-attest-readback`)
 - **Replay protection:** a verified signed message (`X-Timestamp` + body) is accepted once. A byte-identical
@@ -34,4 +35,4 @@ Local Android edge bridge micro-server for **Samsung Galaxy S26 Ultra (`SM-S948U
   powershell -ExecutionPolicy Bypass -File .\build_apk.ps1
   ```
 - **Gradle Build (with Jetpack Compose & LiteRT-LM Maven artifacts)**:
-  Open `C:\Users\there\osiris-edge-bridge` in Android Studio and run `:app:assembleDebug`.
+  Open this repository in Android Studio and run `:app:assembleDebug`.

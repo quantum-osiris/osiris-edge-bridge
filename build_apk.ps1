@@ -11,9 +11,15 @@ param(
 $ErrorActionPreference = "Stop"
 
 $ProjectRoot = $PSScriptRoot
-$SdkDir      = "C:\Users\there\AppData\Local\Android\Sdk"
-$BuildTools  = "$SdkDir\build-tools\36.0.0"
-$AndroidJar  = "$SdkDir\platforms\android-37.0\android.jar"
+$SdkDir      = @($env:ANDROID_SDK_ROOT, $env:ANDROID_HOME, "$env:LOCALAPPDATA\Android\Sdk") |
+    Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $SdkDir) { throw "Android SDK not found. Set ANDROID_SDK_ROOT or install Android SDK under $env:LOCALAPPDATA\Android\Sdk." }
+$BuildTools  = Get-ChildItem "$SdkDir\build-tools" -Directory -ErrorAction SilentlyContinue |
+    Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+if (-not $BuildTools) { throw "No Android build-tools found under $SdkDir\build-tools." }
+$AndroidJar  = Get-ChildItem "$SdkDir\platforms\android-*\android.jar" -File -ErrorAction SilentlyContinue |
+    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+if (-not $AndroidJar) { throw "No android.jar found under $SdkDir\platforms." }
 $JbrHome     = "C:\Program Files\Android\Android Studio\jbr"
 $KotlincDir  = "C:\Program Files\Android\Android Studio\plugins\Kotlin\kotlinc"
 
