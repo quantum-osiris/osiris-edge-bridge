@@ -27,7 +27,7 @@ class LedgerChain(private val file: File) {
             is Boolean -> if (value) "true" else "false"
             is Int, is Long -> value.toString()
             is Float, is Double, is Number -> {
-                val d = (value as Number).toDouble()
+                val d = value.toDouble()
                 if (d == d.toLong().toDouble()) d.toLong().toString() else d.toString()
             }
             is String -> JSONObject.quote(value)

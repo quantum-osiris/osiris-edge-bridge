@@ -49,7 +49,9 @@ class MainActivity : Activity() {
             startService(serviceIntent)
         }
 
+        @Suppress("DEPRECATION")
         window.statusBarColor = Color.parseColor("#0A0E17")
+        @Suppress("DEPRECATION")
         window.navigationBarColor = Color.parseColor("#0A0E17")
 
         val scroll = ScrollView(this).apply {
