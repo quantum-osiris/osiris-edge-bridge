@@ -5,3 +5,13 @@ build/
 *.apk
 *.keystore
 *.jks
+
+# Credentials never enter git or archives (Gate 0 / SYS-025)
+.env
+.env.*
+*.env
+!.env.example
+apikey.json
+apikey*.json
+*.pem
+*.key

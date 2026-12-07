@@ -1,17 +1,47 @@
 name: CI
+
 on:
   push:
-    branches: [main, feat/**]
+    branches: [main, "feat/**", "fix/**"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  build-and-test:
-    runs-on: ubuntu-latest
+  jvm-crypto-and-sdk37-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
-      - run: ./gradlew :app:assembleDebug
-      - run: ./gradlew test
+          java-version: "17"
+
+      - name: Provision Kotlin compiler, coroutines jar, and Android SDK 37
+        run: |
+          if ! command -v kotlinc >/dev/null 2>&1; then
+            curl -fsSL https://github.com/JetBrains/kotlin/releases/download/v2.1.10/kotlin-compiler-2.1.10.zip -o /tmp/kotlinc.zip
+            unzip -q /tmp/kotlinc.zip -d /tmp
+            echo "/tmp/kotlinc/bin" >> "$GITHUB_PATH"
+          fi
+          mkdir -p /tmp/deps
+          curl -fsSL https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.9.0/kotlinx-coroutines-core-jvm-1.9.0.jar -o /tmp/deps/kotlinx-coroutines-core-jvm.jar
+          echo "KOTLINX_COROUTINES_JAR=/tmp/deps/kotlinx-coroutines-core-jvm.jar" >> "$GITHUB_ENV"
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" >/dev/null 2>&1 || \
+              yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" >/dev/null 2>&1 || true
+          fi
+
+      - name: Run EdgeCrypto + Sys021BellParity JVM tests and attestation check
+        run: |
+          bash tools/test_jvm.sh /tmp/attestation_sample.json
+          python3 tools/check_attestation_sample.py /tmp/attestation_sample.json
+
+      - name: Compile all Bridge Android sources against SDK 37
+        run: bash tools/compile_check.sh

@@ -7,6 +7,7 @@ import com.osiris.edge.bridge.EdgeHash
 import com.osiris.edge.bridge.ModelChoice
 import com.osiris.edge.bridge.NodeIdentity
 import com.osiris.edge.bridge.ReplayGuard
+import com.osiris.edge.bridge.Sys021BellParity
 import java.io.File
 import java.nio.file.Files
 import java.security.KeyFactory
@@ -103,6 +104,17 @@ fun main(args: Array<String>) {
     check("installed requested model is used", ModelChoice.choose(installed, "qwen2.5-coder:7b") == "qwen2.5-coder:7b")
     check("no preferred model installed: old behaviour", ModelChoice.choose(listOf("a", "b"), null) == "a")
     check("no models: none", ModelChoice.choose(emptyList(), "gemma3:1b") == null)
+
+    // SYS-021 cross-substrate RFC 8785 JCS golden Bell vector parity (Node Alpha Kotlin == Node Beta Python)
+    val bellCounts = Sys021BellParity.sampleBell2Q(shots = 1024, seed = 42)
+    check("sys021 bell mulberry32 seed=42 yields 00:494, 11:530", bellCounts == mapOf("00" to 494, "11" to 530))
+    val (outSha, bellReceipt) = Sys021BellParity.buildGoldenBellReceipt(bellCounts)
+    check("sys021 bell output_sha256 matches python rfc8785", outSha == Sys021BellParity.EXPECTED_OUTPUT_SHA256)
+    check("sys021 bell receipt_sha256 matches python rfc8785", bellReceipt["receipt_sha256"] == Sys021BellParity.EXPECTED_RECEIPT_SHA256)
+    check("sys021 jcs formats integer-valued double 1.0 as 1", Sys021BellParity.jcsCanonical(mapOf("p" to 1.0, "a" to 0.9991)) == "{\"a\":0.9991,\"p\":1}")
+    check("sys021 jcs rejects non-finite NaN", runCatching { Sys021BellParity.jcsCanonical(Double.NaN) }.isFailure)
+    val (_, tamperedBell) = Sys021BellParity.buildGoldenBellReceipt(mapOf("00" to 495, "11" to 529))
+    check("sys021 bell tampered counts change receipt_sha256", tamperedBell["receipt_sha256"] != Sys021BellParity.EXPECTED_RECEIPT_SHA256)
 
     if (args.isNotEmpty()) {
         val pubB64 = java.util.Base64.getEncoder().encodeToString(id1.publicKey)

@@ -53,7 +53,7 @@ $UnalignedApk = "$OutDir\unaligned.apk"
     --manifest $ManifestPath `
     --java $GenJavaDir `
     --min-sdk-version 26 `
-    --target-sdk-version 36 `
+    --target-sdk-version 37 `
     $CompiledResZip
 
 Write-Host "[2/5] Compiling Kotlin sources with kotlinc..."
