@@ -19,3 +19,56 @@ object ModelChoice {
         return preferred.firstOrNull { it in installed } ?: installed.first()
     }
 }
+
+/**
+ * Pure, truthful status resolver for Edge Bridge inference substrates (NEXUS Invariant 5).
+ *
+ * When neither a staged `.litertlm` bundle nor an on-device Ollama model is loaded, the bridge
+ * MUST report `modelLoaded = false`, `activeModelName = "none"`, and `activeBackend = "no model"`
+ * rather than advertising `"Snapdragon 8 Elite Deterministic Edge Kernel"`.
+ */
+object EngineStatusPolicy {
+    const val EXECUTION_CLASS = "EDGE_MOBILE"
+    const val HARDWARE_FLAG = false
+    const val NO_MODEL_LABEL = "no model"
+    const val NONE_MODEL_NAME = "none"
+
+    data class ResolvedEngineStatus(
+        val modelLoaded: Boolean,
+        val activeModelName: String,
+        val activeBackend: String,
+        val installedOllamaModels: List<String>,
+        val executionClass: String = EXECUTION_CLASS,
+        val hardware: Boolean = HARDWARE_FLAG
+    )
+
+    fun resolve(
+        stagedLiteRtModelName: String?,
+        installedOllamaModels: List<String>,
+        requestedModel: String? = null
+    ): ResolvedEngineStatus {
+        if (!stagedLiteRtModelName.isNullOrBlank()) {
+            return ResolvedEngineStatus(
+                modelLoaded = true,
+                activeModelName = stagedLiteRtModelName,
+                activeBackend = "LiteRT-LM GPU (Adreno / OpenCL)",
+                installedOllamaModels = installedOllamaModels
+            )
+        }
+        val chosenOllama = ModelChoice.choose(installedOllamaModels, requestedModel)
+        if (chosenOllama != null) {
+            return ResolvedEngineStatus(
+                modelLoaded = true,
+                activeModelName = chosenOllama,
+                activeBackend = "On-Device Ollama Loopback (:11434 -> $chosenOllama)",
+                installedOllamaModels = installedOllamaModels
+            )
+        }
+        return ResolvedEngineStatus(
+            modelLoaded = false,
+            activeModelName = NONE_MODEL_NAME,
+            activeBackend = NO_MODEL_LABEL,
+            installedOllamaModels = emptyList()
+        )
+    }
+}

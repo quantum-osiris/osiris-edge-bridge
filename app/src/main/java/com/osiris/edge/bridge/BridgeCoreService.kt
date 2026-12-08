@@ -188,6 +188,7 @@ class BridgeCoreService : Service() {
                     method == "GET" && path == "/readyz" -> handleReadyz(output)
                     method == "GET" && path == "/v1/node/identity" -> handleNodeIdentity(output)
                     method == "GET" && path == "/v1/ledger/rows" -> handleLedgerRows(query, output)
+                    method == "GET" && path == "/v1/selftest/bell" -> handleSelfTestBell(output)
                     method == "POST" && path == "/v1/keys/enroll" -> handleKeyEnroll(headers, bodyBytes, output)
                     method == "POST" && path == "/v1/chat/completions" -> handleChatCompletions(headers, bodyBytes, output)
                     else -> writeJsonResponse(
@@ -232,6 +233,9 @@ class BridgeCoreService : Service() {
         val rt = Runtime.getRuntime()
         val usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
         val maxMb = rt.maxMemory() / (1024 * 1024)
+        val engineStatus = engineBridge.refreshStatus(null)
+        val ollamaArr = org.json.JSONArray()
+        for (m in engineStatus.installedOllamaModels) ollamaArr.put(m)
         val ledgerState = ledger.verify()
         val display = probeDisplayTelemetry()
         val payload = JSONObject()
@@ -252,8 +256,12 @@ class BridgeCoreService : Service() {
             .put("screen_height_dp", display["screen_height_dp"])
             .put("smallest_width_dp", display["smallest_width_dp"])
             .put("display_count", display["display_count"])
-            .put("backend", engineBridge.activeBackend)
-            .put("active_model", engineBridge.activeModelName)
+            .put("model_loaded", engineStatus.modelLoaded)
+            .put("backend", engineStatus.activeBackend)
+            .put("active_model", engineStatus.activeModelName)
+            .put("installed_ollama_models", ollamaArr)
+            .put("execution_class", EngineStatusPolicy.EXECUTION_CLASS)
+            .put("hardware", EngineStatusPolicy.HARDWARE_FLAG)
             .put("cpu_cores", rt.availableProcessors())
             .put("jvm_memory_mb", "$usedMb/$maxMb")
             .put("enrolled_keys", verifier.listKeys().size)
@@ -265,6 +273,9 @@ class BridgeCoreService : Service() {
 
     private fun handleReadyz(output: BufferedOutputStream) {
         val check = ledger.verify()
+        val engineStatus = engineBridge.refreshStatus(null)
+        val ollamaArr = org.json.JSONArray()
+        for (m in engineStatus.installedOllamaModels) ollamaArr.put(m)
         val payload = JSONObject()
             .put("status", if (check.valid) "READY" else "CORRUPTED")
             .put("chain_valid", check.valid)
@@ -272,12 +283,65 @@ class BridgeCoreService : Service() {
             .put("head_hash", check.headHash)
             .put("problem", check.problem ?: JSONObject.NULL)
             .put("enrolled_keys", verifier.listKeys().size)
-            .put("backend", engineBridge.activeBackend)
+            .put("model_loaded", engineStatus.modelLoaded)
+            .put("active_model", engineStatus.activeModelName)
+            .put("backend", engineStatus.activeBackend)
+            .put("installed_ollama_models", ollamaArr)
+            .put("execution_class", EngineStatusPolicy.EXECUTION_CLASS)
+            .put("hardware", EngineStatusPolicy.HARDWARE_FLAG)
         if (check.valid) {
             writeJsonResponse(output, 200, "OK", payload)
         } else {
             writeJsonResponse(output, 503, "Service Unavailable", payload)
         }
+    }
+
+    private fun handleSelfTestBell(output: BufferedOutputStream) {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val counts = Sys021BellParity.sampleBell2Q(shots = 1024, seed = 42)
+        val (outSha, receipt) = Sys021BellParity.buildGoldenBellReceipt(counts)
+        val receiptSha = receipt["receipt_sha256"] as? String ?: ""
+        val parityOk = outSha == Sys021BellParity.EXPECTED_OUTPUT_SHA256 &&
+            receiptSha == Sys021BellParity.EXPECTED_RECEIPT_SHA256
+        val row = ledger.append(
+            "sys021_bell_selftest",
+            mapOf(
+                "parity_ok" to parityOk,
+                "output_sha256" to outSha,
+                "receipt_sha256" to receiptSha,
+                "execution_class" to EngineStatusPolicy.EXECUTION_CLASS
+            )
+        )
+        val countsObj = JSONObject()
+            .put("00", counts["00"] ?: 0)
+            .put("11", counts["11"] ?: 0)
+        val reqSha = EdgeHash.sha256Hex("GET /v1/selftest/bell".toByteArray(Charsets.UTF_8))
+        val att = Attestation.build(
+            identity = identity,
+            requestSha256 = reqSha,
+            requestTimestamp = nowSec.toString(),
+            responseSha256 = receiptSha,
+            chunks = 1L,
+            ledgerRowHash = row.getString("hash"),
+            issuedAt = nowSec
+        )
+        val payload = JSONObject()
+            .put("schema", "osiris.edge-bell-selftest.v1")
+            .put("seed", 42)
+            .put("shots", 1024)
+            .put("counts", countsObj)
+            .put("parity_ok", parityOk)
+            .put("output_sha256", outSha)
+            .put("receipt_sha256", receiptSha)
+            .put("execution_class", EngineStatusPolicy.EXECUTION_CLASS)
+            .put("hardware", EngineStatusPolicy.HARDWARE_FLAG)
+            .put("osiris_attestation", JSONObject(att as Map<*, *>))
+        writeJsonResponse(
+            output,
+            if (parityOk) 200 else 500,
+            if (parityOk) "OK" else "Internal Server Error",
+            payload
+        )
     }
 
     private fun parseQuery(q: String): Map<String, String> =
@@ -417,19 +481,51 @@ class BridgeCoreService : Service() {
             authTag = reason
         }
 
+        val reqObj = runCatching { JSONObject(String(bodyBytes, Charsets.UTF_8)) }.getOrNull()
         val promptText = try {
-            val req = JSONObject(String(bodyBytes, Charsets.UTF_8))
-            val msgs = req.optJSONArray("messages")
+            val msgs = reqObj?.optJSONArray("messages")
             if (msgs != null && msgs.length() > 0) {
                 msgs.getJSONObject(msgs.length() - 1).optString("content", "")
             } else {
-                req.optString("prompt", "Execute OSIRIS query payload")
+                reqObj?.optString("prompt", "Execute OSIRIS query payload") ?: "Execute OSIRIS query payload"
             }
         } catch (_: Exception) {
             "Execute OSIRIS query payload"
         }
+        val requestedModel = reqObj?.optString("model", "")?.ifEmpty { null }
+        val allowEchoDiagnostic = reqObj?.optBoolean("allow_echo_diagnostic", false) ?: false
 
         val reqDigest = LedgerChain.sha256Hex(bodyBytes)
+        val currentStatus = engineBridge.refreshStatus(requestedModel)
+        if (!currentStatus.modelLoaded && !allowEchoDiagnostic) {
+            val ollamaArr = org.json.JSONArray()
+            for (m in currentStatus.installedOllamaModels) ollamaArr.put(m)
+            val rejectedRow = ledger.append(
+                "ipc_no_model_rejected",
+                mapOf(
+                    "payload_sha256" to reqDigest,
+                    "auth" to authTag,
+                    "backend" to EngineStatusPolicy.NO_MODEL_LABEL
+                )
+            )
+            writeJsonResponse(
+                output,
+                503,
+                "Service Unavailable",
+                JSONObject()
+                    .put("error", "No local model loaded on Edge Bridge (stage a .litertlm bundle or start Termux Ollama gemma3:1b)")
+                    .put("error_code", "NO_LOCAL_MODEL_LOADED")
+                    .put("model_loaded", false)
+                    .put("active_model", EngineStatusPolicy.NONE_MODEL_NAME)
+                    .put("backend", EngineStatusPolicy.NO_MODEL_LABEL)
+                    .put("installed_ollama_models", ollamaArr)
+                    .put("execution_class", EngineStatusPolicy.EXECUTION_CLASS)
+                    .put("hardware", EngineStatusPolicy.HARDWARE_FLAG)
+                    .put("ledger_row_hash", rejectedRow.getString("hash"))
+            )
+            return
+        }
+
         ledger.append(
             "ipc_intent_write_ahead",
             mapOf("payload_sha256" to reqDigest, "auth" to authTag)
@@ -446,11 +542,8 @@ class BridgeCoreService : Service() {
 
         var chunksEmitted = 0
         val responseDigest = MessageDigest.getInstance("SHA-256")
-        val requestedModel = runCatching {
-            JSONObject(String(bodyBytes, Charsets.UTF_8)).optString("model", "").ifEmpty { null }
-        }.getOrNull()
         try {
-            engineBridge.generateStream(promptText, requestedModel) { chunkJson ->
+            engineBridge.generateStream(promptText, requestedModel, allowEchoDiagnostic) { chunkJson ->
                 chunksEmitted++
                 responseDigest.update((chunkJson + "\n").toByteArray(Charsets.UTF_8))
                 val frame = "data: $chunkJson\n\n"
@@ -461,6 +554,14 @@ class BridgeCoreService : Service() {
                     throw ClientDisconnected(e)
                 }
             }
+        } catch (e: NoLocalModelLoadedException) {
+            val errFrame = JSONObject()
+                .put("error", e.message ?: "NO_LOCAL_MODEL_LOADED")
+                .put("error_code", "NO_LOCAL_MODEL_LOADED")
+                .put("model_loaded", false)
+                .put("backend", EngineStatusPolicy.NO_MODEL_LABEL)
+            output.write("data: $errFrame\n\n".toByteArray(Charsets.UTF_8))
+            output.flush()
         } catch (e: ClientDisconnected) {
             // Previously this fell through to the fallback reply, whose write threw outside any handler
             // and killed the app (2026-11-20 07:21:35, Broken pipe). Record it and stop.
