@@ -57,8 +57,8 @@ dependencies {
     implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
 
-    // Google AI Edge LiteRT-LM Android Package
-    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
+    // Google AI Edge LiteRT-LM Android Package (pinned version; reflection-loaded at runtime)
+    compileOnly(libs.google.litertlm.android)
 
     // Coroutines for asynchronous streaming flows
     implementation(libs.kotlinx.coroutines.android)

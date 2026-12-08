@@ -4,6 +4,7 @@
 import com.osiris.edge.bridge.Attestation
 import com.osiris.edge.bridge.Ed25519
 import com.osiris.edge.bridge.EdgeHash
+import com.osiris.edge.bridge.EngineStatusPolicy
 import com.osiris.edge.bridge.ModelChoice
 import com.osiris.edge.bridge.NodeIdentity
 import com.osiris.edge.bridge.ReplayGuard
@@ -104,6 +105,18 @@ fun main(args: Array<String>) {
     check("installed requested model is used", ModelChoice.choose(installed, "qwen2.5-coder:7b") == "qwen2.5-coder:7b")
     check("no preferred model installed: old behaviour", ModelChoice.choose(listOf("a", "b"), null) == "a")
     check("no models: none", ModelChoice.choose(emptyList(), "gemma3:1b") == null)
+
+    // NEXUS Invariant 5: honest "no model" status (never "Deterministic Edge Kernel" when no model exists)
+    val noModelStatus = EngineStatusPolicy.resolve(stagedLiteRtModelName = null, installedOllamaModels = emptyList())
+    check("no model loaded reports honest 'no model' backend", !noModelStatus.modelLoaded &&
+        noModelStatus.activeBackend == "no model" && noModelStatus.activeModelName == "none" &&
+        noModelStatus.executionClass == "EDGE_MOBILE" && !noModelStatus.hardware)
+    val litertStatus = EngineStatusPolicy.resolve(stagedLiteRtModelName = "gemma3-1b-it-int4", installedOllamaModels = installed)
+    check("staged litertlm bundle takes precedence over ollama", litertStatus.modelLoaded &&
+        litertStatus.activeModelName == "gemma3-1b-it-int4" && litertStatus.activeBackend.startsWith("LiteRT-LM"))
+    val ollamaStatus = EngineStatusPolicy.resolve(stagedLiteRtModelName = null, installedOllamaModels = installed)
+    check("ollama status selects preferred gemma3:1b", ollamaStatus.modelLoaded &&
+        ollamaStatus.activeModelName == "gemma3:1b" && ollamaStatus.activeBackend.contains("gemma3:1b"))
 
     // SYS-021 cross-substrate RFC 8785 JCS golden Bell vector parity (Node Alpha Kotlin == Node Beta Python)
     val bellCounts = Sys021BellParity.sampleBell2Q(shots = 1024, seed = 42)
